@@ -23,7 +23,7 @@ AI_PROVIDER=gemini # gemini 或 openai；選擇 OpenAI 相容上游時設為 ope
 KEY= # Google Gemini API Key（AI_PROVIDER=gemini 時必填）
 OPENAI_BASE_URL=https://api.openai.com/v1 # OpenAI 相容上游 Base URL
 OPENAI_API_KEY= # OpenAI 相容上游 API Key
-OPENAI_MODEL=gpt-4o-mini # cow 使用的上游模型
+OPENAI_MODEL=gpt-6.3-astra # cow 使用的上游模型
 OPENAI_MATH_MODEL= # mathcow 使用的模型；留空時沿用 OPENAI_MODEL
 ADMIN_KEY= # 設定一個管理員專用的Cow AI API Key。這個API Key將會繞過速率限制，並且會被使用在其他平台中。
 CUSTOM_BASE_URL= # 自訂Gemini API的Base URL。若填寫這個項目，將會覆蓋ENABLE_AI_GATEWAY。

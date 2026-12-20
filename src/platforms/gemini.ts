@@ -21,6 +21,8 @@ import { streamOpenAICompletion } from "./openai-compatible.js";
 
 dotenv.config({ quiet: true });
 
+const DEFAULT_OPENAI_MODEL = "gpt-6.3-astra";
+
 type SessionWebSocket = WebSocket & {
   streamingResponse: boolean;
   key: string;
@@ -349,8 +351,8 @@ wss.on("connection", (ws: SessionWebSocket) => {
                 currentModelName === "mathcow"
                   ? process.env.OPENAI_MATH_MODEL ||
                     process.env.OPENAI_MODEL ||
-                    "gpt-4o-mini"
-                  : process.env.OPENAI_MODEL || "gpt-4o-mini",
+                    DEFAULT_OPENAI_MODEL
+                  : process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
               systemPrompt,
               contents,
               tools: currentModelName === "cow" ? cow.tools : [],
@@ -371,7 +373,7 @@ wss.on("connection", (ws: SessionWebSocket) => {
             status: err?.status,
             model:
               provider === "openai"
-                ? process.env.OPENAI_MODEL || "gpt-4o-mini"
+                ? process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL
                 : currentModel.name,
             contentsLength: contents.length,
             contentsPreview: contents.slice(-4).map((m) => ({
