@@ -111,12 +111,12 @@ bot.on("chosen_inline_result", (chosenResult) => {
   const ws = new WebSocket(
     `ws://localhost:38943/api/generate?key=${
       process.env.ADMIN_KEY
-    }&messages=${JSON.stringify([
+    }&messages=${encodeURIComponent(JSON.stringify([
       {
         role: "user",
         parts: [{ text: chosenResult.update.chosen_inline_result.query }],
       },
-    ])}`,
+    ]))}`,
   );
   var editOptions: EditMessageTextParams = {
     inline_message_id: inlineMessageId,
@@ -178,12 +178,12 @@ bot.on("guest_message", (msg) => {
   const ws = new WebSocket(
     `ws://localhost:38943/api/generate?key=${
       process.env.ADMIN_KEY
-    }&messages=${JSON.stringify([
+    }&messages=${encodeURIComponent(JSON.stringify([
       {
         role: "user",
         parts: [{ text: guestMsg.text }],
       },
-    ])}`,
+    ]))}`,
   );
   ws.on("message", async (data) => {
     const parsed = JSON.parse(data.toString());

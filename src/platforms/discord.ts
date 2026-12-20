@@ -250,12 +250,12 @@ client.on("interactionCreate", (slash) => {
       const ws = new WebSocket(
         `ws://localhost:38943/api/generate?key=${
           process.env.ADMIN_KEY
-        }&messages=${JSON.stringify([
+        }&messages=${encodeURIComponent(JSON.stringify([
           {
             role: "user",
             parts: [{ text: question }],
           },
-        ])}`,
+        ]))}`,
       );
       ws.on("message", async (data) => {
         const parsed = JSON.parse(data.toString());
