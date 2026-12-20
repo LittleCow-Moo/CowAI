@@ -19,7 +19,12 @@
 5. 把`.env`填成這樣子：
 
 ```env
-KEY= # Google Gemini API Key
+AI_PROVIDER=gemini # gemini 或 openai；選擇 OpenAI 相容上游時設為 openai
+KEY= # Google Gemini API Key（AI_PROVIDER=gemini 時必填）
+OPENAI_BASE_URL=https://api.openai.com/v1 # OpenAI 相容上游 Base URL
+OPENAI_API_KEY= # OpenAI 相容上游 API Key
+OPENAI_MODEL=gpt-4o-mini # cow 使用的上游模型
+OPENAI_MATH_MODEL= # mathcow 使用的模型；留空時沿用 OPENAI_MODEL
 ADMIN_KEY= # 設定一個管理員專用的Cow AI API Key。這個API Key將會繞過速率限制，並且會被使用在其他平台中。
 CUSTOM_BASE_URL= # 自訂Gemini API的Base URL。若填寫這個項目，將會覆蓋ENABLE_AI_GATEWAY。
 ENABLE_AI_GATEWAY=[true/false] # 是否要啟用Cloudflare AI 閘道
@@ -73,6 +78,18 @@ PSE_KEY= # Google Programmable Search Engine API Key (Google 搜尋功能用)
 # 使用
 
 如果一切都正常運作，那 AI 機器人應該就會在所設定的平台上線了。除了平台的機器人外，它還會開一個 HTTP 端口`38943`用以通訊。
+
+## OpenAI 相容 API
+
+設定 `ENABLE_OPENAI=true` 後，CowAI 會提供以下 OpenAI 相容端點：
+
+- `POST /api/oai/v1/chat/completions`（支援串流與非串流）
+- `GET /api/oai/v1/models`
+- `GET /api/oai/v1/models/{id}`
+
+請使用 `Authorization: Bearer <API key>` 驗證。管理員金鑰及 `rateLimit.json` 的 `/keys` 清單中的金鑰皆可使用。模型名稱為 `cow` 和 `mathcow`。
+
+選擇 `AI_PROVIDER=openai` 時，生成請求會送往 `OPENAI_BASE_URL` 的 `/chat/completions`，沿用牛牛的提示詞和工具；上游回傳的工具呼叫由 CowAI 執行。上游需支援 OpenAI Chat Completions 與串流格式。
 
 ## Briar 說明
 

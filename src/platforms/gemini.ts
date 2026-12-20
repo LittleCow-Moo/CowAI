@@ -11,13 +11,13 @@ import cow from "./../utils/cow.js";
 import { WebSocketServer } from "ws";
 import type { WebSocket } from "ws";
 import { createServer } from "node:http";
-import * as u from "node:url";
 import express from "express";
 import { JsonDB, Config } from "node-json-db";
 import moment from "moment";
 import fs from "node:fs";
 import registerOpenAI from "./openai.js";
 import { CowModels } from "../types/cow.js";
+import { streamOpenAICompletion } from "./openai-compatible.js";
 
 dotenv.config({ quiet: true });
 
@@ -27,6 +27,7 @@ type SessionWebSocket = WebSocket & {
   messages: Content[];
   asked: string[];
   model: string;
+  systemInstruction: string;
 };
 
 var db = new JsonDB(new Config("rateLimit", true, true));
@@ -50,7 +51,14 @@ const requestOptions = (
       : {}
 ) satisfies HttpOptions;
 
-const genAI = new GoogleGenAI({ apiKey: process.env.KEY });
+const provider = (process.env.AI_PROVIDER || "gemini").toLowerCase();
+if (provider !== "gemini" && provider !== "openai") {
+  throw new Error("AI_PROVIDER must be either 'gemini' or 'openai'.");
+}
+const genAI =
+  provider === "gemini"
+    ? new GoogleGenAI({ apiKey: process.env.KEY })
+    : undefined;
 var models: CowModels = {
   cow: {
     name: "gemini-3.5-flash-lite",
@@ -198,7 +206,13 @@ const wss = new WebSocketServer({ noServer: true });
 const app = express();
 var allowedKeys: string[] = [];
 (async () => {
-  allowedKeys = await db.getObjectDefault("/keys", []);
+  allowedKeys = [
+    ...new Set(
+      [...(await db.getObjectDefault("/keys", [])), process.env.ADMIN_KEY].filter(
+        Boolean,
+      ),
+    ),
+  ];
 })();
 if (process.env.ENABLE_OPENAI == "true") {
   registerOpenAI(app);
@@ -320,15 +334,45 @@ wss.on("connection", (ws: SessionWebSocket) => {
         console.log("[System] Current model:", currentModelName);
         let result;
         try {
-          result = await genAI.models.generateContentStream({
-            model: currentModel.name,
-            config: currentModel.config,
-            contents,
-          });
+          const systemPrompt = [
+            currentModel.config.systemInstruction,
+            ws.systemInstruction,
+          ]
+            .filter((value) => typeof value === "string" && value.trim())
+            .join("\n\n");
+          if (provider === "openai") {
+            result = streamOpenAICompletion({
+              baseUrl:
+                process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
+              apiKey: process.env.OPENAI_API_KEY,
+              model:
+                currentModelName === "mathcow"
+                  ? process.env.OPENAI_MATH_MODEL ||
+                    process.env.OPENAI_MODEL ||
+                    "gpt-4o-mini"
+                  : process.env.OPENAI_MODEL || "gpt-4o-mini",
+              systemPrompt,
+              contents,
+              tools: currentModelName === "cow" ? cow.tools : [],
+            });
+          } else {
+            if (!genAI) throw new Error("Gemini provider is not configured.");
+            result = await genAI.models.generateContentStream({
+              model: currentModel.name,
+              config: {
+                ...currentModel.config,
+                systemInstruction: systemPrompt,
+              },
+              contents,
+            });
+          }
         } catch (err) {
-          console.error("[System] Gemini request failed:", {
+          console.error(`[System] ${provider} request failed:`, {
             status: err?.status,
-            model: currentModel.name,
+            model:
+              provider === "openai"
+                ? process.env.OPENAI_MODEL || "gpt-4o-mini"
+                : currentModel.name,
             contentsLength: contents.length,
             contentsPreview: contents.slice(-4).map((m) => ({
               role: m.role,
@@ -344,14 +388,19 @@ wss.on("connection", (ws: SessionWebSocket) => {
         var message = "";
         process.stdout.write("[Cow] ");
         for await (const item of result) {
-          if (!item.candidates) continue;
-          if (!item.candidates[0].content) continue;
-          if (!item.candidates[0].content.parts) continue;
-          const part = item.candidates[0].content.parts[0] as {
+          let part: {
             text?: string;
             functionCall?: Record<string, unknown>;
             thoughtSignature?: string;
           };
+          if (provider === "openai") {
+            part = item as typeof part;
+          } else {
+            if (!item.candidates) continue;
+            if (!item.candidates[0].content) continue;
+            if (!item.candidates[0].content.parts) continue;
+            part = item.candidates[0].content.parts[0] as typeof part;
+          }
           if (!part) continue;
           if (part.functionCall) {
             const callPart: Part = { functionCall: part.functionCall };
@@ -523,23 +572,20 @@ app.get("/api/images/qr/:id.:ext", (req, res) => {
 const server = createServer(app);
 
 server.on("upgrade", (request, socket, head) => {
-  let url = u.parse(request.url);
+  let url = new URL(request.url || "/", "http://localhost");
   if (url.pathname != "/api/generate") {
     socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
     socket.destroy();
     return;
   }
-  const query: Record<string, string | true> =
-    url.query
-      .split("&")
-      .map((a) => {
-        return a.split("=");
-      })
-      .reduce<Record<string, string | true>>(
-        (a, v) => ({ ...a, [v[0]]: v[1] || true }),
-        {},
-      ) || {};
-  if (typeof query.key !== "string" || !allowedKeys.includes(query.key)) {
+  const query: Record<string, string | true> = {};
+  url.searchParams.forEach((value, key) => {
+    query[key] = value || true;
+  });
+  if (
+    typeof query.key !== "string" ||
+    (query.key !== process.env.ADMIN_KEY && !allowedKeys.includes(query.key))
+  ) {
     socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
     socket.destroy();
     return;
@@ -556,16 +602,17 @@ server.on("upgrade", (request, socket, head) => {
     ws.streamingResponse = !!query.streamingResponse;
     ws.key = queryValue("key") || "";
     ws.messages = queryValue("messages")
-      ? JSON.parse(decodeURIComponent(queryValue("messages") || ""))
+      ? JSON.parse(queryValue("messages") || "")
       : [];
     if (queryValue("_readSavedMessages")) {
       await savedMsg.reload();
       ws.messages = await savedMsg.getObject(
-        `/${decodeURIComponent(queryValue("_readSavedMessages") || "")}`,
+        `/${queryValue("_readSavedMessages") || ""}`,
       );
     }
     ws.asked = [];
     ws.model = queryValue("model") || "cow";
+    ws.systemInstruction = queryValue("systemInstruction") || "";
     (
       wss as unknown as {
         emit: (event: string, socket: SessionWebSocket) => boolean;

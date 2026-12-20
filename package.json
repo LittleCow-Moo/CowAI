@@ -5,6 +5,7 @@
   "main": "src/index.js",
   "scripts": {
     "build": "tsc && node scripts/copy-assets.mjs",
+    "test": "tsx --test src/platforms/*.test.ts",
     "start": "node dist/index.js"
   },
   "keywords": [],

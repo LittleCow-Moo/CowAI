@@ -11,12 +11,16 @@ const checkMissingField = (field: string): true => {
     throw new Error(`Please provide ${field} in \`.env\`.`);
   } else return true;
 };
-checkMissingField("KEY");
+const aiProvider = (process.env.AI_PROVIDER || "gemini").toLowerCase();
+if (aiProvider !== "gemini" && aiProvider !== "openai")
+  throw new Error("AI_PROVIDER must be either 'gemini' or 'openai'.");
+if (aiProvider === "gemini") checkMissingField("KEY");
 checkMissingField("HF_ACCESS_TOKEN");
 checkMissingField("PSE_ID");
 checkMissingField("PSE_KEY");
 checkMissingField("API_DOMAIN");
-if (process.env.ENABLE_AI_GATEWAY == "true") checkMissingField("AI_GATEWAY");
+if (aiProvider === "gemini" && process.env.ENABLE_AI_GATEWAY == "true")
+  checkMissingField("AI_GATEWAY");
 import "./platforms/gemini.js";
 if (process.env.ENABLE_DISCORD == "true" && checkMissingField("DISCORD"))
   void import("./platforms/discord.js");
