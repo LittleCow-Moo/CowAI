@@ -21,7 +21,8 @@ import { streamOpenAICompletion } from "./openai-compatible.js";
 
 dotenv.config({ quiet: true });
 
-const DEFAULT_OPENAI_MODEL = "gpt-6.3-astra";
+const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
+const DEFAULT_OPENAI_MATH_MODEL = "gpt-6.2-sol";
 
 type SessionWebSocket = WebSocket & {
   streamingResponse: boolean;
@@ -210,9 +211,10 @@ var allowedKeys: string[] = [];
 (async () => {
   allowedKeys = [
     ...new Set(
-      [...(await db.getObjectDefault("/keys", [])), process.env.ADMIN_KEY].filter(
-        Boolean,
-      ),
+      [
+        ...(await db.getObjectDefault("/keys", [])),
+        process.env.ADMIN_KEY,
+      ].filter(Boolean),
     ),
   ];
 })();
@@ -349,9 +351,7 @@ wss.on("connection", (ws: SessionWebSocket) => {
               apiKey: process.env.OPENAI_API_KEY,
               model:
                 currentModelName === "mathcow"
-                  ? process.env.OPENAI_MATH_MODEL ||
-                    process.env.OPENAI_MODEL ||
-                    DEFAULT_OPENAI_MODEL
+                  ? process.env.OPENAI_MATH_MODEL || DEFAULT_OPENAI_MATH_MODEL
                   : process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
               systemPrompt,
               contents,
