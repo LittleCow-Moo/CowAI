@@ -12,6 +12,9 @@ type CompatibleContent = {
 
 type OpenAIMessage = Record<string, unknown> & { role: string };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
 const schemaType = (value: unknown): unknown => {
   if (typeof value === "string") {
     const lowerCase = value.toLowerCase();
@@ -38,16 +41,27 @@ const schemaType = (value: unknown): unknown => {
 };
 
 export const toOpenAITools = (toolList: unknown[]) =>
-  toolList.flatMap((tool: any) =>
-    (tool?.functionDeclarations || []).map((declaration: any) => ({
-      type: "function",
-      function: {
-        name: declaration.name,
-        description: declaration.description,
-        parameters: schemaType(declaration.parameters || { type: "object" }),
-      },
-    })),
-  );
+  toolList.flatMap((tool) => {
+    if (!isRecord(tool) || !Array.isArray(tool.functionDeclarations)) return [];
+    return tool.functionDeclarations.flatMap((declaration) => {
+      if (!isRecord(declaration) || typeof declaration.name !== "string")
+        return [];
+      return [
+        {
+          type: "function",
+          function: {
+            name: declaration.name,
+            ...(typeof declaration.description === "string"
+              ? { description: declaration.description }
+              : {}),
+            parameters: schemaType(
+              declaration.parameters || { type: "object" },
+            ),
+          },
+        },
+      ];
+    });
+  });
 
 export const toOpenAIMessages = (
   contents: CompatibleContent[],
@@ -58,7 +72,7 @@ export const toOpenAIMessages = (
 
   const callIds = new Map<string, string[]>();
   contents.forEach((turn, turnIndex) => {
-    if (!Array.isArray(turn?.parts)) return;
+    if (!Array.isArray(turn.parts)) return;
     if (turn.role === "model") {
       const text = turn.parts
         .map((part) => part.text || "")
@@ -66,20 +80,24 @@ export const toOpenAIMessages = (
         .join("");
       const toolCalls = turn.parts
         .filter((part) => part.functionCall?.name)
-        .map((part, callIndex) => {
-          const call = part.functionCall!;
+        .flatMap((part, callIndex) => {
+          const call = part.functionCall;
+          if (!call?.name) return [];
+          const name = call.name;
           const id = `call_${turnIndex}_${callIndex}`;
-          const ids = callIds.get(call.name!) || [];
+          const ids = callIds.get(name) || [];
           ids.push(id);
-          callIds.set(call.name!, ids);
-          return {
-            id,
-            type: "function",
-            function: {
-              name: call.name,
-              arguments: JSON.stringify(call.args || {}),
+          callIds.set(name, ids);
+          return [
+            {
+              id,
+              type: "function",
+              function: {
+                name,
+                arguments: JSON.stringify(call.args || {}),
+              },
             },
-          };
+          ];
         });
       if (text || toolCalls.length) {
         messages.push({

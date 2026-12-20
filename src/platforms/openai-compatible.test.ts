@@ -6,7 +6,7 @@ import {
   toOpenAITools,
 } from "./openai-compatible.js";
 
-test("converts Cow history, tool calls, and tool responses", () => {
+void test("converts Cow history, tool calls, and tool responses", () => {
   const messages = toOpenAIMessages(
     [
       { role: "user", parts: [{ text: "What is 2 + 2?" }] },
@@ -58,7 +58,7 @@ test("converts Cow history, tool calls, and tool responses", () => {
   ]);
 });
 
-test("converts tool schemas to OpenAI format", () => {
+void test("converts tool schemas to OpenAI format", () => {
   assert.deepEqual(
     toOpenAITools([
       {
@@ -94,7 +94,7 @@ test("converts tool schemas to OpenAI format", () => {
   );
 });
 
-test("streams content and assembles fragmented upstream tool calls", async () => {
+void test("streams content and assembles fragmented upstream tool calls", async () => {
   const events = [
     { choices: [{ delta: { content: "Hello" } }] },
     {
@@ -138,10 +138,16 @@ test("streams content and assembles fragmented upstream tool calls", async () =>
       controller.close();
     },
   });
-  let requestBody: any;
+  let requestBody:
+    | {
+        messages?: Array<{ content?: unknown }>;
+        stream?: boolean;
+        model?: string;
+      }
+    | undefined;
   let requestHeaders: HeadersInit | undefined;
   const fetcher = (async (_url: unknown, init?: RequestInit) => {
-    requestBody = JSON.parse(String(init?.body));
+    requestBody = JSON.parse(String(init?.body)) as typeof requestBody;
     requestHeaders = init?.headers;
     return new Response(body, { status: 200 });
   }) as typeof fetch;
@@ -167,19 +173,13 @@ test("streams content and assembles fragmented upstream tool calls", async () =>
       },
     },
   ]);
-  assert.equal(
-    (requestHeaders as Record<string, string>).Authorization,
-    "Bearer secret",
-  );
-  assert.equal(
-    requestBody.messages[0].content,
-    "system prompt",
-  );
-  assert.equal(requestBody.stream, true);
-  assert.equal(requestBody.model, "test-model");
+  assert.equal(new Headers(requestHeaders).get("authorization"), "Bearer secret");
+  assert.equal(requestBody?.messages?.[0].content, "system prompt");
+  assert.equal(requestBody?.stream, true);
+  assert.equal(requestBody?.model, "test-model");
 });
 
-test("reports upstream HTTP failures", async () => {
+void test("reports upstream HTTP failures", async () => {
   const fetcher = (async () =>
     new Response("bad credentials", { status: 401 })) as typeof fetch;
   const iterator = streamOpenAICompletion({

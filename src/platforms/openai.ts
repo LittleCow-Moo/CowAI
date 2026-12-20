@@ -32,6 +32,9 @@ const openAIError = (
   },
 });
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
 const getTextAndImages = (content: unknown) => {
   if (typeof content === "string") return { text: content, inlineData: [] };
   if (!Array.isArray(content)) return { text: "", inlineData: [] };
@@ -40,14 +43,16 @@ const getTextAndImages = (content: unknown) => {
   const inlineData: Array<{
     inlineData: { mimeType: string; data: string };
   }> = [];
-  for (const part of content) {
-    if (part?.type === "text" && typeof part.text === "string") {
-      text.push(part.text);
+  for (const candidate of content) {
+    if (!isRecord(candidate)) continue;
+    if (candidate.type === "text" && typeof candidate.text === "string") {
+      text.push(candidate.text);
     } else if (
-      part?.type === "image_url" &&
-      typeof part.image_url?.url === "string"
+      candidate.type === "image_url" &&
+      isRecord(candidate.image_url) &&
+      typeof candidate.image_url.url === "string"
     ) {
-      const url = part.image_url.url;
+      const url = candidate.image_url.url;
       const dataUrl = /^data:([^;,]+);base64,([\s\S]+)$/i.exec(url);
       if (dataUrl) {
         inlineData.push({
@@ -64,13 +69,21 @@ const getTextAndImages = (content: unknown) => {
   return { text: text.join(""), inlineData };
 };
 
-const toSavedMessages = (messages: any[]) => {
+type SavedPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } }
+  | { functionCall: { name: string; args: Record<string, unknown> } }
+  | { functionResponse: { name: string; response: { content: string } } };
+type SavedMessage = { role: "user" | "model"; parts: SavedPart[] };
+
+const toSavedMessages = (messages: unknown[]) => {
   const toolNames = new Map<string, string>();
-  const saved = [];
+  const saved: SavedMessage[] = [];
   const systemInstructions: string[] = [];
 
-  for (const message of messages) {
-    if (!message || typeof message.role !== "string") continue;
+  for (const candidate of messages) {
+    if (!isRecord(candidate) || typeof candidate.role !== "string") continue;
+    const message = candidate;
     const role = message.role;
     const { text, inlineData } = getTextAndImages(message.content);
 
@@ -79,20 +92,28 @@ const toSavedMessages = (messages: any[]) => {
       continue;
     }
     if (role === "assistant") {
-      const parts: any[] = [];
+      const parts: SavedPart[] = [];
       if (text) parts.push({ text });
-      for (const call of message.tool_calls || []) {
-        const name = call?.function?.name;
-        if (!name) continue;
-        if (call.id) toolNames.set(call.id, name);
-        let args = {};
+      const toolCalls = Array.isArray(message.tool_calls)
+        ? message.tool_calls
+        : [];
+      for (const candidateCall of toolCalls) {
+        if (!isRecord(candidateCall)) continue;
+        const call = candidateCall;
+        const functionCall = call.function;
+        if (!isRecord(functionCall)) continue;
+        const name = functionCall.name;
+        if (typeof name !== "string" || !name) continue;
+        if (typeof call.id === "string") toolNames.set(call.id, name);
+        let args: Record<string, unknown> = {};
         try {
-          args =
-            typeof call.function.arguments === "string"
-              ? JSON.parse(call.function.arguments)
-              : call.function.arguments || {};
+          const parsedArguments =
+            typeof functionCall.arguments === "string"
+              ? JSON.parse(functionCall.arguments)
+              : functionCall.arguments;
+          if (isRecord(parsedArguments)) args = parsedArguments;
         } catch {
-          args = {};
+          // Invalid tool arguments are ignored and left as an empty object.
         }
         parts.push({
           functionCall: {
@@ -106,7 +127,11 @@ const toSavedMessages = (messages: any[]) => {
     }
     if (role === "tool" || role === "function") {
       const name =
-        message.name || toolNames.get(message.tool_call_id) || "Tool";
+        (typeof message.name === "string" ? message.name : undefined) ||
+        (typeof message.tool_call_id === "string"
+          ? toolNames.get(message.tool_call_id)
+          : undefined) ||
+        "Tool";
       saved.push({
         role: "user",
         parts: [
@@ -271,7 +296,9 @@ export default (app) => {
         }
 
         timeout = setTimeout(
-          () => fail("The generation request timed out.", 504),
+          () => {
+            fail("The generation request timed out.", 504);
+          },
           120_000,
         );
         res.on("close", () => {
@@ -283,16 +310,26 @@ export default (app) => {
         });
         ws.on("message", (data) => {
           if (finished) return;
-          let event: any;
+          let event: Record<string, unknown>;
           try {
-            event = JSON.parse(data.toString());
+            const messageText = Array.isArray(data)
+              ? Buffer.concat(data).toString("utf8")
+              : Buffer.isBuffer(data)
+                ? data.toString("utf8")
+                : Buffer.from(data).toString("utf8");
+            const parsed: unknown = JSON.parse(messageText);
+            if (!isRecord(parsed)) throw new Error("Invalid event object.");
+            event = parsed;
           } catch {
-            return fail("The generation service returned an invalid response.");
+            fail("The generation service returned an invalid response.");
+            return;
           }
           if (event.type === "welcome") {
             ws?.send("");
           } else if (event.type === "part" && stream) {
-            sendChunk({ content: event.message || "" });
+            sendChunk({
+              content: typeof event.message === "string" ? event.message : "",
+            });
           } else if (event.type === "end") {
             finished = true;
             if (timeout) clearTimeout(timeout);
@@ -313,7 +350,7 @@ export default (app) => {
                     index: 0,
                     message: {
                       role: "assistant",
-                      content: event.full || "",
+                      content: typeof event.full === "string" ? event.full : "",
                     },
                     finish_reason: "stop",
                   },
@@ -323,14 +360,23 @@ export default (app) => {
             ws?.close();
             void savedMsg.delete(savedPath).catch(() => {});
           } else if (event.type === "limited") {
-            fail(event.message || "Rate limit exceeded.", 429);
+            fail(
+              typeof event.message === "string" && event.message
+                ? event.message
+                : "Rate limit exceeded.",
+              429,
+            );
           } else if (event.type === "error") {
-            fail(event.message || "Generation failed.");
+            fail(
+              typeof event.message === "string" && event.message
+                ? event.message
+                : "Generation failed.",
+            );
           }
         });
-        ws.on("error", () =>
-          fail("Could not connect to the CowAI generation service."),
-        );
+        ws.on("error", () => {
+          fail("Could not connect to the CowAI generation service.");
+        });
         ws.on("close", () => {
           if (!finished) fail("The generation connection closed unexpectedly.");
         });

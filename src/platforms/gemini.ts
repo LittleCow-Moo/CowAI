@@ -578,28 +578,26 @@ server.on("upgrade", (request, socket, head) => {
     socket.destroy();
     return;
   }
-  const query: Record<string, string | true> = {};
-  url.searchParams.forEach((value, key) => {
-    query[key] = value || true;
-  });
+  const queryValue = (key: string): string | undefined =>
+    url.searchParams.has(key) ? url.searchParams.get(key) || "" : undefined;
+  const apiKey = queryValue("key");
   if (
-    typeof query.key !== "string" ||
-    (query.key !== process.env.ADMIN_KEY && !allowedKeys.includes(query.key))
+    !apiKey ||
+    (apiKey !== process.env.ADMIN_KEY && !allowedKeys.includes(apiKey))
   ) {
     socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
     socket.destroy();
     return;
   }
-  if (typeof query.model === "string" && !enabledModels.includes(query.model)) {
+  const requestedModel = queryValue("model");
+  if (requestedModel && !enabledModels.includes(requestedModel)) {
     socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
     socket.destroy();
     return;
   }
   wss.handleUpgrade(request, socket, head, async (client) => {
     const ws = client as SessionWebSocket;
-    const queryValue = (key: string): string | undefined =>
-      typeof query[key] === "string" ? (query[key] as string) : undefined;
-    ws.streamingResponse = !!query.streamingResponse;
+    ws.streamingResponse = url.searchParams.has("streamingResponse");
     ws.key = queryValue("key") || "";
     ws.messages = queryValue("messages")
       ? JSON.parse(queryValue("messages") || "")
