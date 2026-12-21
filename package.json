@@ -14,7 +14,7 @@
   "type": "module",
   "dependencies": {
     "@discordjs/util": "^1.2.0",
-    "@google/genai": "^3.9.0",
+    "@google/genai": "^3.11.1",
     "@gradio/client": "^2.9.0",
     "@octokit/rest": "^22.0.1",
     "discord.js": "^14.28.0",
